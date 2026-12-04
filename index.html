@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0F172A" />
+  <meta name="description" content="Plataforma de domicilios y mensajería express en Villavicencio" />
+  <title>Mensajería Express & Domicilios</title>
+
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace']
+          },
+          colors: {
+            brand: {
+              50: '#EEF2FF',
+              500: 'var(--brand-primary, #2563EB)',
+              600: 'var(--brand-primary-dark, #1D4ED8)',
+              900: '#0F172A'
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Leaflet CSS (para mapa exclusivo de Villavicencio en Parte 2+) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+
+  <style>
+    :root {
+      --brand-primary: #2563EB;
+      --brand-primary-dark: #1D4ED8;
+    }
+    body {
+      font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      background-color: #F8FAFC;
+      color: #0F172A;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .glass-card {
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(226, 232, 240, 0.9);
+    }
+    .dark-executive {
+      background-color: #090D16;
+      color: #F8FAFC;
+    }
+    .spinner {
+      border: 3px solid rgba(148, 163, 184, 0.25);
+      border-top-color: var(--brand-primary);
+      border-radius: 50%;
+      width: 24px;
+      height: 24px;
+      animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    @media print {
+      body * { visibility: hidden; }
+      #modal-factura-print-area, #modal-factura-print-area * { visibility: visible; }
+      #modal-factura-print-area {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        box-shadow: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-blue-600 selection:text-white">
+
+  <!-- Contenedor Global de Notificaciones Toast -->
+  <div id="toast-container" class="fixed top-4 right-4 z-[9999] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Pantalla de Carga Inicial -->
+  <div id="view-loading" class="fixed inset-0 z-50 bg-slate-950 flex flex-col items-center justify-center text-white p-6">
+    <div class="spinner mb-4" style="width: 40px; height: 40px; border-width: 4px;"></div>
+    <p id="loading-status-text" class="text-sm font-medium text-slate-300 tracking-wide">Iniciando sistema...</p>
+  </div>
+
+  <!-- VISTA: Cuenta Suspendida (Mensaje 100% genérico e invisible) -->
+  <section id="view-suspended" class="hidden min-h-screen bg-slate-950 flex items-center justify-center p-6">
+    <div class="max-w-md w-full bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center shadow-2xl">
+      <div class="w-16 h-16 mx-auto mb-5 rounded-full bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
+        <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 3.75h.008v.008H12v-.008Z"/>
+        </svg>
+      </div>
+      <h1 class="text-xl font-bold text-white mb-2">Servicio no disponible</h1>
+      <p class="text-slate-300 text-sm leading-relaxed mb-6">
+        Cuenta temporalmente inactiva. Contacte a soporte técnico.
+      </p>
+      <button id="btn-suspended-logout" type="button" class="w-full py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm transition">
+        Volver al inicio
+      </button>
+    </div>
+  </section>
+
+  <!-- VISTA: Portal de Entrada (Cliente Marca Blanca o Login Operativo) -->
+  <section id="view-auth" class="hidden min-h-screen flex flex-col justify-between bg-gradient-to-br from-slate-50 via-blue-50/40 to-slate-100">
+    <!-- Barra superior sutil -->
+    <header class="w-full px-5 py-4 flex items-center justify-between max-w-5xl mx-auto">
+      <div class="flex items-center gap-3">
+        <div id="auth-brand-logo-wrap" class="w-11 h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center font-extrabold text-lg shadow-sm overflow-hidden">
+          <span id="auth-brand-initials">DE</span>
+          <img id="auth-brand-logo" src="" alt="Logo Agencia" class="hidden w-full h-full object-cover" />
+        </div>
+        <div>
+          <h2 id="auth-brand-name" class="font-extrabold text-slate-900 text-base sm:text-lg leading-tight">Domicilios Express</h2>
+          <p id="auth-brand-subtitle" class="text-xs text-slate-500 font-medium">Villavicencio, Meta</p>
+        </div>
+      </div>
+
+      <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold">
+        <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+        En línea
+      </span>
+    </header>
+
+    <!-- Tarjeta Central -->
+    <main class="flex-1 flex items-center justify-center px-4 py-6">
+      <div class="w-full max-w-md glass-card rounded-3xl shadow-xl p-6 sm:p-8">
+
+        <!-- Selector de Modo (Se oculta en modo enlace exclusivo de agencia para el cliente) -->
+        <div id="auth-mode-tabs" class="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-2xl mb-6">
+          <button id="tab-cliente" type="button" class="py-2.5 px-3 rounded-xl text-sm font-bold transition bg-white text-slate-900 shadow-sm">
+            Soy Cliente
+          </button>
+          <button id="tab-equipo" type="button" class="py-2.5 px-3 rounded-xl text-sm font-semibold transition text-slate-500 hover:text-slate-800">
+            Acceso Equipo
+          </button>
+        </div>
+
+        <!-- MODO 1: ACCESO RÁPIDO CLIENTE (SOLO NÚMERO DE TELÉFONO) -->
+        <form id="form-cliente-entry" class="space-y-4">
+          <div class="text-center mb-2">
+            <h1 id="cliente-entry-title" class="text-2xl font-extrabold text-slate-900">Pide en segundos</h1>
+            <p id="cliente-entry-desc" class="text-sm text-slate-500 mt-1">
+              Ingresa solo tu número celular. Sin contraseñas ni registros largos.
+            </p>
+          </div>
+
+          <!-- Campo Código de Agencia (Solo visible si NO entró por enlace propio ?agencia= o ?c=) -->
+          <div id="cliente-codigo-agencia-wrap" class="space-y-1.5">
+            <label for="input-codigo-agencia" class="block text-xs font-bold uppercase tracking-wider text-slate-600">
+              Código de tu agencia de domicilios
+            </label>
+            <input
+              id="input-codigo-agencia"
+              type="text"
+              autocomplete="organization"
+              placeholder="Ej: TIME-DOMICILIOS o TIME01"
+              class="w-full px-4 py-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 font-semibold uppercase placeholder:normal-case placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent transition"
+            />
+          </div>
+
+          <div class="space-y-1.5">
+            <label for="input-cliente-telefono" class="block text-xs font-bold uppercase tracking-wider text-slate-600">
+              Tu número de WhatsApp / Celular
+            </label>
+            <div class="relative">
+              <span class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-sm">+57</span>
+              <input
+                id="input-cliente-telefono"
+                type="tel"
+                inputmode="numeric"
+                pattern="[0-9\s]{7,15}"
+                required
+                placeholder="300 123 4567"
+                class="w-full pl-14 pr-4 py-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 font-bold text-lg tracking-wide focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent transition"
+              />
+            </div>
+          </div>
+
+          <button
+            id="btn-cliente-submit"
+            type="submit"
+            style="background-color: var(--brand-primary);"
+            class="w-full py-4 rounded-xl text-white font-extrabold text-base shadow-lg shadow-blue-600/20 hover:opacity-95 active:scale-[0.99] transition flex items-center justify-center gap-2"
+          >
+            <span>Entrar y Pedir</span>
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3"/>
+            </svg>
+          </button>
+
+          <p class="text-[11px] text-center text-slate-400 pt-1">
+            Guardaremos tus direcciones sugeridas para que tu próximo pedido sea más rápido.
+          </p>
+        </form>
+
+        <!-- MODO 2: LOGIN OPERATIVO (Gerente, Restaurante, Domiciliario y administración autorizada) -->
+        <form id="form-equipo-login" class="hidden space-y-4">
+          <div class="text-center mb-2">
+            <h1 class="text-2xl font-extrabold text-slate-900">Ingreso Operativo</h1>
+            <p class="text-sm text-slate-500 mt-1">
+              Accede con tus credenciales asignadas para gestionar tu operación.
+            </p>
+          </div>
+
+          <div class="space-y-1.5">
+            <label for="input-login-email" class="block text-xs font-bold uppercase tracking-wider text-slate-600">
+              Correo electrónico
+            </label>
+            <input
+              id="input-login-email"
+              type="email"
+              required
+              autocomplete="email"
+              placeholder="usuario@agencia.com"
+              class="w-full px-4 py-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-slate-900 transition"
+            />
+          </div>
+
+          <div class="space-y-1.5">
+            <label for="input-login-password" class="block text-xs font-bold uppercase tracking-wider text-slate-600">
+              Contraseña
+            </label>
+            <input
+              id="input-login-password"
+              type="password"
+              required
+              autocomplete="current-password"
+              placeholder="••••••••"
+              class="w-full px-4 py-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-slate-900 transition"
+            />
+          </div>
+
+          <button
+            id="btn-equipo-submit"
+            type="submit"
+            class="w-full py-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-base shadow-lg active:scale-[0.99] transition flex items-center justify-center gap-2"
+          >
+            <span>Iniciar Sesión</span>
+          </button>
+        </form>
+
+        <!-- Enlace discreto para volver a Acceso Equipo cuando se abrió por link exclusivo de cliente -->
+        <div id="exclusive-agency-footer" class="hidden mt-6 pt-4 border-t border-slate-100 text-center">
+          <button id="btn-toggle-equipo-discreto" type="button" class="text-xs font-medium text-slate-400 hover:text-slate-600 transition">
+            Acceso para equipo operativo
+          </button>
+        </div>
+
+      </div>
+    </main>
+
+    <footer class="w-full py-4 px-5 text-center text-xs text-slate-400">
+      Operación logística local &bull; Villavicencio, Meta
+    </footer>
+  </section>
+
+  <!-- CONTENEDORES DE PANELES POR ROL (Se montan dinámicamente según el rol autenticado) -->
+  <main id="app-panels-root" class="hidden min-h-screen flex-1 flex flex-col">
+    <section id="panel-superadmin" class="hidden min-h-screen dark-executive"></section>
+    <section id="panel-empresa" class="hidden min-h-screen bg-slate-50"></section>
+    <section id="panel-restaurante" class="hidden min-h-screen bg-slate-50"></section>
+    <section id="panel-domiciliario" class="hidden min-h-screen bg-slate-950 text-white"></section>
+    <section id="panel-cliente" class="hidden min-h-screen bg-slate-50"></section>
+  </main>
+
+  <!-- MODAL GLOBAL PARA FACTURA MARCA BLANCA (Parte 5) -->
+  <div id="modal-factura" class="hidden fixed inset-0 z-[9000] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden my-auto">
+      <div class="px-5 py-3.5 bg-slate-100 border-b border-slate-200 flex items-center justify-between">
+        <span class="font-bold text-sm text-slate-700">Comprobante / Factura de Servicio</span>
+        <div class="flex items-center gap-2">
+          <button id="btn-print-factura" type="button" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition">
+            Imprimir / PDF
+          </button>
+          <button id="btn-close-factura" type="button" class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200 transition" aria-label="Cerrar">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div id="modal-factura-print-area" class="p-6 text-slate-800"></div>
+    </div>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+  <!-- NÚCLEO DEL ENRUTADOR, GESTOR DE MARCA BLANCA Y DESBLOQUEO DE AUDIO -->
+  <script type="module">
+    /**
+     * Gestor global de notificaciones Toast
+     */
+    window.showToast = function (message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const colors = {
+        info: 'bg-slate-900 text-white border-slate-700',
+        success: 'bg-emerald-600 text-white border-emerald-500',
+        warning: 'bg-amber-500 text-slate-950 border-amber-400',
+        error: 'bg-rose-600 text-white border-rose-500'
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-lg text-sm font-semibold transition-all duration-300 transform translate-y-0 ${colors[type] || colors.info}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.classList.add('opacity-0', '-translate-y-2');
+        setTimeout(() => el.remove(), 300);
+      }, 4200);
+    };
+
+    /**
+     * Desbloqueo de AudioContext y Vibración para alertas en calle/segundo plano
+     */
+    window.AudioAlertManager = {
+      ctx: null,
+      unlocked: false,
+      unlock() {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!this.ctx && AudioCtx) {
+            this.ctx = new AudioCtx();
+          }
+          if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume();
+          }
+          this.unlocked = true;
+        } catch (err) {
+          console.warn('AudioContext pendiente de interacción:', err);
+        }
+      },
+      playChime(pattern = [880, 1174, 1318]) {
+        this.unlock();
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        pattern.forEach((freq, idx) => {
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+          gain.gain.setValueAtTime(0.001, now + idx * 0.14);
+          gain.gain.exponentialRampToValueAtTime(0.28, now + idx * 0.14 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.28);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now + idx * 0.14);
+          osc.stop(now + idx * 0.14 + 0.3);
+        });
+        if ('vibrate' in navigator) {
+          navigator.vibrate([220, 100, 220, 100, 350]);
+        }
+      }
+    };
+
+    ['click', 'touchstart', 'keydown'].forEach((evt) => {
+      window.addEventListener(evt, () => window.AudioAlertManager.unlock(), { once: true, passive: true });
+    });
+
+    /**
+     * Estado Global y Enrutador SPA
+     */
+    window.AppState = {
+      currentUser: null,
+      currentRole: null,
+      currentEmpresaId: null,
+      publicAgency: null,
+      isExclusiveLink: false,
+      firebaseServices: null
+    };
+
+    window.AppRouter = {
+      hideAllViews() {
+        document.getElementById('view-loading').classList.add('hidden');
+        document.getElementById('view-suspended').classList.add('hidden');
+        document.getElementById('view-auth').classList.add('hidden');
+        document.getElementById('app-panels-root').classList.add('hidden');
+        ['panel-superadmin', 'panel-empresa', 'panel-restaurante', 'panel-domiciliario', 'panel-cliente'].forEach((id) => {
+          document.getElementById(id).classList.add('hidden');
+        });
+      },
+
+      showAuth() {
+        this.hideAllViews();
+        document.getElementById('view-auth').classList.remove('hidden');
+      },
+
+      showSuspended() {
+        this.hideAllViews();
+        document.getElementById('view-suspended').classList.remove('hidden');
+      },
+
+      async navigateToRole(role, contextData = {}) {
+        this.hideAllViews();
+        document.getElementById('app-panels-root').classList.remove('hidden');
+
+        const mapRoleToPanel = {
+          superadmin: { id: 'panel-superadmin', module: './js/panel-superadmin.js', initFn: 'initSuperAdminPanel' },
+          cajero_plataforma: { id: 'panel-superadmin', module: './js/panel-superadmin.js', initFn: 'initSuperAdminPanel' },
+          empresa: { id: 'panel-empresa', module: './js/panel-empresa.js', initFn: 'initEmpresaPanel' },
+          restaurante: { id: 'panel-restaurante', module: './js/panel-restaurante.js', initFn: 'initRestaurantePanel' },
+          domiciliario: { id: 'panel-domiciliario', module: './js/panel-domiciliario.js', initFn: 'initDomiciliarioPanel' },
+          cliente: { id: 'panel-cliente', module: './js/panel-cliente.js', initFn: 'initClientePanel' }
+        };
+
+        const target = mapRoleToPanel[role];
+        if (!target) {
+          window.showToast('Rol no reconocido. Contacte a soporte técnico.', 'error');
+          this.showAuth();
+          return;
+        }
+
+        const panelEl = document.getElementById(target.id);
+        panelEl.classList.remove('hidden');
+
+        const mod = await import(target.module);
+        if (typeof mod[target.initFn] === 'function') {
+          await mod[target.initFn](panelEl, contextData);
+        }
+      }
+    };
+
+    /**
+     * Lector de enlace propio de agencia (?agencia=slug, ?c=CODIGO, #/c/CODIGO)
+     */
+    function extractAgencyQueryFromUrl() {
+      const params = new URLSearchParams(window.location.search);
+      const fromQuery = params.get('agencia') || params.get('c') || params.get('empresa');
+      if (fromQuery) return fromQuery.trim().toLowerCase();
+
+      const hash = window.location.hash || '';
+      const hashMatch = hash.match(/#\/?(?:agencia|c|empresa)\/([a-zA-Z0-9-_]+)/i);
+      if (hashMatch && hashMatch[1]) return hashMatch[1].trim().toLowerCase();
+
+      return null;
+    }
+
+    function applyWhiteLabelBranding(agency) {
+      if (!agency) return;
+      window.AppState.publicAgency = agency;
+
+      const primary = agency.colorPrimario || '#2563EB';
+      document.documentElement.style.setProperty('--brand-primary', primary);
+      document.documentElement.style.setProperty('--brand-primary-dark', primary);
+      document.title = `${agency.nombreComercial} | Pedidos y Mensajería`;
+
+      document.getElementById('auth-brand-name').textContent = agency.nombreComercial;
+      document.getElementById('auth-brand-subtitle').textContent = 'Villavicencio • Servicio Directo';
+
+      const initials = (agency.nombreComercial || 'DE')
+        .split(' ')
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((w) => w[0].toUpperCase())
+        .join('');
+      document.getElementById('auth-brand-initials').textContent = initials || 'DE';
+
+      if (agency.logoUrl) {
+        const img = document.getElementById('auth-brand-logo');
+        img.src = agency.logoUrl;
+        img.classList.remove('hidden');
+        document.getElementById('auth-brand-initials').classList.add('hidden');
+      }
+
+      if (window.AppState.isExclusiveLink) {
+        document.getElementById('auth-mode-tabs').classList.add('hidden');
+        document.getElementById('cliente-codigo-agencia-wrap').classList.add('hidden');
+        document.getElementById('exclusive-agency-footer').classList.remove('hidden');
+        document.getElementById('cliente-entry-title').textContent = `Bienvenido a ${agency.nombreComercial}`;
+        document.getElementById('cliente-entry-desc').textContent = 'Escribe tu número celular para pedir comida o mensajería al instante.';
+      }
+    }
+
+    /**
+     * Eventos de pestañas y formularios de autenticación
+     */
+    const tabCliente = document.getElementById('tab-cliente');
+    const tabEquipo = document.getElementById('tab-equipo');
+    const formCliente = document.getElementById('form-cliente-entry');
+    const formEquipo = document.getElementById('form-equipo-login');
+
+    function switchAuthTab(mode) {
+      if (mode === 'cliente') {
+        tabCliente.className = 'py-2.5 px-3 rounded-xl text-sm font-bold transition bg-white text-slate-900 shadow-sm';
+        tabEquipo.className = 'py-2.5 px-3 rounded-xl text-sm font-semibold transition text-slate-500 hover:text-slate-800';
+        formCliente.classList.remove('hidden');
+        formEquipo.classList.add('hidden');
+      } else {
+        tabEquipo.className = 'py-2.5 px-3 rounded-xl text-sm font-bold transition bg-white text-slate-900 shadow-sm';
+        tabCliente.className = 'py-2.5 px-3 rounded-xl text-sm font-semibold transition text-slate-500 hover:text-slate-800';
+        formEquipo.classList.remove('hidden');
+        formCliente.classList.add('hidden');
+      }
+    }
+
+    tabCliente.addEventListener('click', () => switchAuthTab('cliente'));
+    tabEquipo.addEventListener('click', () => switchAuthTab('equipo'));
+
+    document.getElementById('btn-toggle-equipo-discreto').addEventListener('click', () => {
+      const isLoginVisible = !formEquipo.classList.contains('hidden');
+      if (isLoginVisible) {
+        formEquipo.classList.add('hidden');
+        formCliente.classList.remove('hidden');
+        document.getElementById('btn-toggle-equipo-discreto').textContent = 'Acceso para equipo operativo';
+      } else {
+        formCliente.classList.add('hidden');
+        formEquipo.classList.remove('hidden');
+        document.getElementById('btn-toggle-equipo-discreto').textContent = 'Volver a ingreso de cliente';
+      }
+    });
+
+    document.getElementById('btn-close-factura').addEventListener('click', () => {
+      document.getElementById('modal-factura').classList.add('hidden');
+    });
+    document.getElementById('btn-print-factura').addEventListener('click', () => {
+      window.print();
+    });
+
+    /**
+     * Arranque de la aplicación y conexión con Firebase (Parte 2)
+     */
+    async function bootstrapApp() {
+      const statusText = document.getElementById('loading-status-text');
+      const urlAgencySlug = extractAgencyQueryFromUrl();
+
+      if (urlAgencySlug) {
+        window.AppState.isExclusiveLink = true;
+        localStorage.setItem('last_agency_code', urlAgencySlug);
+      } else {
+        const savedAgency = localStorage.getItem('last_agency_code');
+        if (savedAgency) {
+          document.getElementById('input-codigo-agencia').value = savedAgency.toUpperCase();
+        }
+      }
+
+      const savedPhone = localStorage.getItem('last_client_phone');
+      if (savedPhone) {
+        document.getElementById('input-cliente-telefono').value = savedPhone;
+      }
+
+      try {
+        statusText.textContent = 'Conectando servicios en tiempo real...';
+        const fbModule = await import('./js/firebase-config.js');
+        window.AppState.firebaseServices = fbModule;
+
+        const targetSlug = urlAgencySlug || localStorage.getItem('last_agency_code');
+        if (targetSlug && typeof fbModule.resolvePublicAgency === 'function') {
+          const agency = await fbModule.resolvePublicAgency(targetSlug);
+          if (agency) {
+            if (agency.activa === false) {
+              window.AppRouter.showSuspended();
+              return;
+            }
+            applyWhiteLabelBranding(agency);
+          } else if (urlAgencySlug) {
+            window.showToast('El enlace de agencia no está disponible o es inválido.', 'warning');
+          }
+        }
+
+        // Configurar manejadores de envío de formularios conectados a Firebase
+        formCliente.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const btn = document.getElementById('btn-cliente-submit');
+          const rawPhone = document.getElementById('input-cliente-telefono').value.replace(/\D/g, '');
+          const manualCode = document.getElementById('input-codigo-agencia').value.trim().toLowerCase();
+          const agencyCode = urlAgencySlug || (window.AppState.publicAgency?.slug) || manualCode;
+
+          if (rawPhone.length < 10) {
+            window.showToast('Ingresa un número celular válido de 10 dígitos.', 'warning');
+            return;
+          }
+          if (!agencyCode) {
+            window.showToast('Ingresa el código de tu agencia de domicilios.', 'warning');
+            return;
+          }
+
+          btn.disabled = true;
+          btn.innerHTML = '<div class="spinner" style="border-top-color:#fff;width:20px;height:20px;"></div><span>Ingresando...</span>';
+          try {
+            const session = await fbModule.enterAsClientByPhone(rawPhone, agencyCode);
+            localStorage.setItem('last_client_phone', rawPhone);
+            localStorage.setItem('last_agency_code', session.agency.slug);
+            applyWhiteLabelBranding(session.agency);
+            window.AppState.currentRole = 'cliente';
+            window.AppState.currentEmpresaId = session.agency.empresaId;
+            await window.AppRouter.navigateToRole('cliente', session);
+          } catch (err) {
+            window.showToast(err.message || 'No se pudo iniciar acceso de cliente.', 'error');
+          } finally {
+            btn.disabled = false;
+            btn.innerHTML = '<span>Entrar y Pedir</span>';
+          }
+        });
+
+        formEquipo.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const btn = document.getElementById('btn-equipo-submit');
+          const email = document.getElementById('input-login-email').value.trim();
+          const pass = document.getElementById('input-login-password').value;
+
+          btn.disabled = true;
+          btn.innerHTML = '<div class="spinner" style="border-top-color:#fff;width:20px;height:20px;"></div><span>Verificando...</span>';
+          try {
+            const authData = await fbModule.loginOperationalUser(email, pass);
+            if (authData.suspended) {
+              window.AppRouter.showSuspended();
+              return;
+            }
+            window.AppState.currentUser = authData.user;
+            window.AppState.currentRole = authData.profile.rol;
+            window.AppState.currentEmpresaId = authData.profile.empresaId || null;
+            await window.AppRouter.navigateToRole(authData.profile.rol, authData);
+          } catch (err) {
+            window.showToast(err.message || 'Credenciales incorrectas.', 'error');
+          } finally {
+            btn.disabled = false;
+            btn.innerHTML = '<span>Iniciar Sesión</span>';
+          }
+        });
+
+        document.getElementById('btn-suspended-logout').addEventListener('click', async () => {
+          await fbModule.logoutCurrentUser();
+          window.AppRouter.showAuth();
+        });
+
+        // Restaurar sesión activa si ya existe en Firebase Auth
+        const restored = await fbModule.restoreActiveSession(urlAgencySlug);
+        if (restored) {
+          if (restored.suspended) {
+            window.AppRouter.showSuspended();
+            return;
+          }
+          if (restored.agency) {
+            applyWhiteLabelBranding(restored.agency);
+          }
+          window.AppState.currentUser = restored.user;
+          window.AppState.currentRole = restored.rol;
+          window.AppState.currentEmpresaId = restored.empresaId || null;
+          await window.AppRouter.navigateToRole(restored.rol, restored);
+        } else {
+          window.AppRouter.showAuth();
+        }
+
+      } catch (err) {
+        console.warn('Esperando módulos adicionales del proyecto:', err);
+        window.AppRouter.showAuth();
+      }
+    }
+
+    bootstrapApp();
+  </script>
+</body>
+</html>
