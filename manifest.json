@@ -1,0 +1,14 @@
+{
+  "name": "Plataforma de Domicilios y Mensajería",
+  "short_name": "Domicilios",
+  "description": "Gestión de envíos, pedidos y mensajería en tiempo real.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#090D16",
+  "theme_color": "#0F172A",
+  "lang": "es-CO",
+  "categories": ["business", "food", "navigation"],
+  "icons": []
+}
